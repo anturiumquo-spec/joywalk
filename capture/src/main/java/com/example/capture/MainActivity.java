@@ -23,6 +23,11 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.Toast;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.graphics.Path;
+import android.os.Handler;
+import android.os.Looper;
 
 
 import com.herohan.uvcapp.CameraHelper;
@@ -36,7 +41,10 @@ import java.io.File;
 public class MainActivity extends Activity {
     private AspectRatioSurfaceView view;
     private Button record;
-    private TextView status, noSignal;
+    private TextView noSignal, countdown;
+    private View lines, tint, ornaments, grid;
+    private SharedPreferences prefs;
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private static final int LILAC = 0xFFCDB4F6, LAVENDER = 0xFFE9DDFF, PINK = 0xFFF2B8E0, VOID = 0xFF15111F;
     private ICameraHelper helper;
     private boolean surfaceReady, cameraOpen, surfaceAdded, recording;
@@ -51,23 +59,32 @@ public class MainActivity extends Activity {
         noSignal = label("N O   S I G N A L\n// подключите карту захвата", 22, LILAC);
         noSignal.setGravity(Gravity.CENTER);
         root.addView(noSignal, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        root.addView(new Scanlines(), new FrameLayout.LayoutParams(-1, -1));
-        status = label("sys://capture_ idle", 13, LAVENDER);
-        status.setPadding(dp(20), dp(14), dp(20), 0);
-        root.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
+        prefs = getSharedPreferences("ui", MODE_PRIVATE);
+        tint = new View(this);
+        lines = new Scanlines();
+        grid = new Grid();
+        ornaments = new Ornaments();
+        for (View layer : new View[]{tint, lines, grid, ornaments})
+            root.addView(layer, new FrameLayout.LayoutParams(-1, -1));
+        countdown = label("", 64, LAVENDER);
+        root.addView(countdown, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         LinearLayout bar = new LinearLayout(this);
-        Button photo = button("[ ◉ ФОТО ]", LAVENDER);
-        photo.setOnClickListener(v -> takePhoto());
-        record = button("[ ● ЗАПИСЬ ]", LILAC);
+        Button photo = button("◉", LAVENDER);
+        photo.setOnClickListener(v -> startPhoto());
+        record = button("●", LILAC);
         record.setOnClickListener(v -> toggle());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(170), dp(54));
-        lp.setMargins(dp(10), 0, dp(10), 0);
-        bar.addView(photo, lp);
-        bar.addView(record, lp);
+        Button settings = button("⚙", LILAC);
+        settings.setOnClickListener(v -> settings());
+        for (Button item : new Button[]{photo, record, settings}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(44), dp(44));
+            lp.setMargins(dp(8), 0, dp(8), 0);
+            bar.addView(item, lp);
+        }
         FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        barLp.bottomMargin = dp(18);
+        barLp.bottomMargin = dp(14);
         root.addView(bar, barLp);
         setContentView(root);
+        applySettings();
 
         view.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder h) { surfaceReady = true; attach(); }
@@ -106,6 +123,10 @@ public class MainActivity extends Activity {
         btn.setTextColor(VOID);
         btn.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         btn.setStateListAnimator(null);
+        btn.setPadding(0, 0, 0, 0);
+        btn.setMinWidth(0);
+        btn.setMinimumWidth(0);
+        btn.setTextSize(18);
         paint(btn, color);
         return btn;
     }
@@ -113,8 +134,8 @@ public class MainActivity extends Activity {
     private void paint(Button btn, int color) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
-        g.setCornerRadius(dp(6));
-        g.setStroke(dp(2), LAVENDER);
+        g.setCornerRadius(dp(22));
+        g.setStroke(dp(1), LAVENDER);
         btn.setBackground(g);
     }
 
@@ -124,6 +145,59 @@ public class MainActivity extends Activity {
         @Override protected void onDraw(Canvas c) {
             for (int y = 0; y < getHeight(); y += dp(4)) c.drawRect(0, y, getWidth(), y + dp(1), line);
         }
+    }
+
+    private static final String[] COLORS = {"белый", "лиловый", "розовый"};
+    private static final String[] TINTS = {"нет", "фиолет", "розовый", "циан"};
+    private static final int[] TIMERS = {0, 3, 10};
+
+    private void applySettings() {
+        lines.setVisibility(prefs.getBoolean("lines", true) ? View.VISIBLE : View.GONE);
+        grid.setVisibility(prefs.getBoolean("grid", false) ? View.VISIBLE : View.GONE);
+        ornaments.setVisibility(prefs.getBoolean("orn", true) ? View.VISIBLE : View.GONE);
+        ornaments.invalidate();
+        tint.setBackgroundColor(new int[]{0, 0x337B4DFF, 0x33FF6EC7, 0x3300E5FF}[prefs.getInt("tint", 0)]);
+        view.setScaleX(prefs.getBoolean("mirror", false) ? -1 : 1);
+    }
+
+    private String onOff(String key, boolean def) { return prefs.getBoolean(key, def) ? "вкл" : "выкл"; }
+
+    private void flip(String key, boolean def) { prefs.edit().putBoolean(key, !prefs.getBoolean(key, def)).apply(); }
+
+    private void next(String key, int count) { prefs.edit().putInt(key, (prefs.getInt(key, 0) + 1) % count).apply(); }
+
+    private void settings() {
+        String[] items = {
+                "Узоры по бокам: " + onOff("orn", true),
+                "Цвет узоров: " + COLORS[prefs.getInt("color", 0)],
+                "Сканлайны: " + onOff("lines", true),
+                "Фильтр на экране: " + TINTS[prefs.getInt("tint", 0)],
+                "Сетка: " + onOff("grid", false),
+                "Зеркало: " + onOff("mirror", false),
+                "Таймер фото: " + TIMERS[prefs.getInt("timer", 0)] + " с"
+        };
+        new AlertDialog.Builder(this).setTitle("настройки").setItems(items, (d, i) -> {
+            if (i == 0) flip("orn", true);
+            if (i == 1) next("color", COLORS.length);
+            if (i == 2) flip("lines", true);
+            if (i == 3) next("tint", TINTS.length);
+            if (i == 4) flip("grid", false);
+            if (i == 5) flip("mirror", false);
+            if (i == 6) next("timer", TIMERS.length);
+            applySettings();
+            settings();
+        }).setNegativeButton("Закрыть", null).show();
+    }
+
+    private void startPhoto() {
+        handler.removeCallbacksAndMessages(null);
+        count(TIMERS[prefs.getInt("timer", 0)]);
+    }
+
+    private void count(int left) {
+        if (left == 0) { countdown.setText(""); takePhoto(); return; }
+        countdown.setText(String.valueOf(left));
+        handler.postDelayed(() -> count(left - 1), 1000);
     }
 
     private void takePhoto() {
@@ -152,6 +226,81 @@ public class MainActivity extends Activity {
         });
     }
 
+    private class Grid extends View {
+        private final Paint line = new Paint();
+        Grid() { super(MainActivity.this); line.setColor(0x66E9DDFF); line.setStrokeWidth(dp(1)); }
+        @Override protected void onDraw(Canvas c) {
+            for (int i = 1; i < 3; i++) {
+                c.drawLine(getWidth() * i / 3f, 0, getWidth() * i / 3f, getHeight(), line);
+                c.drawLine(0, getHeight() * i / 3f, getWidth(), getHeight() * i / 3f, line);
+            }
+        }
+    }
+
+    private class Ornaments extends View {
+        private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        Ornaments() {
+            super(MainActivity.this);
+            pen.setStyle(Paint.Style.STROKE);
+            pen.setStrokeCap(Paint.Cap.ROUND);
+        }
+        @Override protected void onDraw(Canvas c) {
+            pen.setColor(new int[]{0xFFF0ECFA, LILAC, PINK}[prefs.getInt("color", 0)]);
+            float k = getHeight() / 400f;
+            for (int side = 0; side < 2; side++) {
+                c.save();
+                if (side == 1) c.scale(-1, 1, getWidth() / 2f, 0);
+                c.scale(k, k);
+                for (float[] q : CURVES) {
+                    pen.setStrokeWidth(q[8]);
+                    path.rewind();
+                    path.moveTo(q[0], q[1]);
+                    path.cubicTo(q[2], q[3], q[4], q[5], q[6], q[7]);
+                    c.drawPath(path, pen);
+                }
+                c.restore();
+            }
+        }
+    }
+
+    private static final float[][] CURVES = {
+{6f,6f,60f,40f,4f,110f,30f,160f,2.4f},
+{30f,160f,58f,205f,62f,230f,30f,260f,2.4f},
+{30f,260f,0f,290f,14f,350f,8f,396f,2f},
+{20f,28f,37f,6f,60.8f,31.2f,54f,44f,1.6f},
+{54f,44f,47.2f,51.2f,35.3f,45.6f,42.1f,40.8f,1.2f},
+{26f,68f,48f,46f,78.8f,72.4f,70f,90f,1.6f},
+{70f,90f,61.2f,99.9f,45.8f,92.2f,54.6f,85.6f,1.2f},
+{20f,112f,35f,90f,56f,108f,50f,92f,1.6f},
+{50f,92f,44f,83f,33.5f,90f,39.5f,96f,1.2f},
+{27f,150f,53f,128f,89.4f,155.2f,79f,176f,1.6f},
+{79f,176f,68.6f,187.7f,50.4f,178.6f,60.8f,170.8f,1.2f},
+{48f,206f,64f,184f,86.4f,201.2f,80f,182f,1.6f},
+{80f,182f,73.6f,171.2f,62.4f,179.6f,68.8f,186.8f,1.2f},
+{48f,232f,67f,210f,93.6f,236.4f,86f,254f,1.6f},
+{86f,254f,78.4f,263.9f,65.1f,256.2f,72.7f,249.6f,1.2f},
+{14f,292f,35f,270f,64.4f,287.6f,56f,270f,1.6f},
+{56f,270f,47.6f,260.1f,32.9f,267.8f,41.3f,274.4f,1.2f},
+{11f,330f,28f,308f,51.8f,334.8f,45f,354f,1.6f},
+{45f,354f,38.2f,364.8f,26.3f,356.4f,33.1f,349.2f,1.2f},
+{27f,55f,55f,51f,65f,73f,57f,97f,1f},
+{27f,55f,39f,65f,49f,63f,51f,53f,1f},
+{21f,135f,49f,131f,59f,153f,51f,177f,1f},
+{21f,135f,33f,145f,43f,143f,45f,133f,1f},
+{38f,182f,66f,178f,76f,200f,68f,224f,1f},
+{38f,182f,50f,192f,60f,190f,62f,180f,1f},
+{28f,262f,56f,258f,66f,280f,58f,304f,1f},
+{28f,262f,40f,272f,50f,270f,52f,260f,1f},
+{9f,360f,37f,356f,47f,378f,39f,402f,1f},
+{9f,360f,21f,370f,31f,368f,33f,358f,1f},
+{4f,200f,30f,196f,50f,198f,72f,200f,1.2f},
+{22f,200f,30f,180f,38f,180f,40f,162f,1f},
+{22f,200f,30f,220f,38f,220f,40f,238f,1f},
+{50f,200f,54f,190f,62f,194f,58f,200f,1f},
+{50f,200f,54f,210f,62f,206f,58f,200f,1f}
+    };
+
     private void open() {
         if (helper != null) return;
         helper = new CameraHelper();
@@ -164,14 +313,12 @@ public class MainActivity extends Activity {
                 if (s != null) view.setAspectRatio(s.width, s.height);
                 cameraOpen = true;
                 noSignal.setVisibility(View.GONE);
-                status.setText("sys://capture_ online");
                 attach();
             }
             @Override public void onCameraClose(UsbDevice d) {
                 detach();
                 cameraOpen = false;
                 noSignal.setVisibility(View.VISIBLE);
-                status.setText("sys://capture_ idle");
             }
             @Override public void onDeviceClose(UsbDevice d) { }
             @Override public void onDetach(UsbDevice d) { }
@@ -213,9 +360,8 @@ public class MainActivity extends Activity {
             options = new VideoCapture.OutputFileOptions.Builder(new File(dir, name)).build();
         }
         recording = true;
-        record.setText("[ ■ СТОП ]");
+        record.setText("■");
         paint(record, PINK);
-        status.setText("sys://capture_ REC");
         helper.startRecording(options, new VideoCapture.OnVideoCaptureCallback() {
             @Override public void onStart() { }
             @Override public void onVideoSaved(VideoCapture.OutputFileResults r) {
@@ -228,11 +374,13 @@ public class MainActivity extends Activity {
     }
 
     private void done(String message) {
-        runOnUiThread(() -> { recording = false; record.setText("[ ● ЗАПИСЬ ]"); paint(record, LILAC); status.setText(cameraOpen ? "sys://capture_ online" : "sys://capture_ idle"); toast(message); });
+        runOnUiThread(() -> { recording = false; record.setText("●"); paint(record, LILAC); toast(message); });
     }
 
     @Override protected void onStop() {
         super.onStop();
+        handler.removeCallbacksAndMessages(null);
+        countdown.setText("");
         if (helper != null) {
             if (recording) helper.stopRecording();
             detach();
