@@ -12,3 +12,5 @@ jobs:
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with: { name: joywalk-apk, path: app/build/outputs/apk/debug/app-debug.apk }
+      - uses: actions/upload-artifact@v4
+        with: { name: capture-apk, path: capture/build/outputs/apk/debug/capture-debug.apk }
