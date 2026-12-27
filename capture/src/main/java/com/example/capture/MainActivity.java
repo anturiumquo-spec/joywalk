@@ -27,6 +27,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Chronometer;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -48,7 +49,7 @@ public class MainActivity extends Activity {
 
     private AspectRatioSurfaceView view;
     private TextView noSignal, countdown, message;
-    private View lines, tint, ornaments, grid, flash, redFrame, sheet;
+    private View backdrop, lines, tint, ornaments, grid, flash, redFrame, sheet;
     private LinearLayout recPill, rows;
     private Chronometer clock;
     private Control record;
@@ -70,6 +71,11 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(VOID);
         view = new AspectRatioSurfaceView(this);
         root.addView(view, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        ImageView art = new ImageView(this);
+        art.setImageResource(R.drawable.bg);
+        art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        backdrop = art;
+        root.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
         noSignal = label("N O   S I G N A L\n// подключите карту захвата", 20, LILAC);
         noSignal.setGravity(Gravity.CENTER);
         root.addView(noSignal, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
@@ -217,7 +223,17 @@ public class MainActivity extends Activity {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(dp(3));
             paint.setColor(kind == GEAR ? LILAC : 0xFFFFFFFF);
-            c.drawCircle(m, m, m - dp(2), paint);
+            float ring = kind == GEAR ? m - dp(2) : m - dp(7);
+            c.drawCircle(m, m, ring, paint);
+            if (kind != GEAR) {
+                paint.setStrokeWidth(dp(1));
+                for (int i = 0; i < 36; i++) {
+                    double a = i * Math.PI / 18;
+                    float end = ring + (i % 3 == 0 ? dp(7) : dp(3));
+                    c.drawLine(m + (float) Math.cos(a) * ring, m + (float) Math.sin(a) * ring,
+                            m + (float) Math.cos(a) * end, m + (float) Math.sin(a) * end, paint);
+                }
+            }
             if (kind == GEAR) {
                 for (int i = 0; i < 3; i++) {
                     float y = m + (i - 1) * dp(9), knob = m + (i == 1 ? dp(7) : -dp(5));
@@ -230,12 +246,12 @@ public class MainActivity extends Activity {
                 return;
             }
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(kind == VIDEO ? RED : LAVENDER);
+            paint.setColor(kind == VIDEO ? (active ? RED : LILAC) : LAVENDER);
             if (active) {
                 float r = m * 0.38f;
                 c.drawRoundRect(m - r, m - r, m + r, m + r, dp(6), dp(6), paint);
             } else {
-                c.drawCircle(m, m, m - dp(9), paint);
+                c.drawCircle(m, m, ring - dp(5), paint);
             }
         }
     }
@@ -327,7 +343,7 @@ public class MainActivity extends Activity {
     private void applySettings() {
         lines.setVisibility(prefs.getBoolean("lines", true) ? View.VISIBLE : View.GONE);
         grid.setVisibility(prefs.getBoolean("grid", false) ? View.VISIBLE : View.GONE);
-        ornaments.setVisibility(prefs.getBoolean("orn", true) ? View.VISIBLE : View.GONE);
+        ornaments.setVisibility(cameraOpen && prefs.getBoolean("orn", true) ? View.VISIBLE : View.GONE);
         ornaments.invalidate();
         tint.setBackgroundColor(new int[]{0, 0x337B4DFF, 0x33FF6EC7, 0x3300E5FF}[prefs.getInt("tint", 0)]);
         view.setScaleX(prefs.getBoolean("mirror", false) ? -1 : 1);
@@ -392,13 +408,19 @@ public class MainActivity extends Activity {
                 Size s = helper.getPreviewSize();
                 if (s != null) view.setAspectRatio(s.width, s.height);
                 cameraOpen = true;
+                cameraOpen = true;
                 noSignal.setVisibility(View.GONE);
+                backdrop.setVisibility(View.GONE);
+                applySettings();
                 attach();
             }
             @Override public void onCameraClose(UsbDevice d) {
                 detach();
                 cameraOpen = false;
+                cameraOpen = false;
                 noSignal.setVisibility(View.VISIBLE);
+                backdrop.setVisibility(View.VISIBLE);
+                applySettings();
             }
             @Override public void onDeviceClose(UsbDevice d) { }
             @Override public void onDetach(UsbDevice d) { }
