@@ -3,35 +3,38 @@ package com.example.capture;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ContentValues;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.view.View;
-import android.widget.LinearLayout;
-import android.widget.TextView;
-import com.herohan.uvcapp.ImageCapture;
 import android.hardware.usb.UsbDevice;
+import android.media.MediaActionSound;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
-import android.provider.MediaStore;
-import android.view.Gravity;
-import android.view.SurfaceHolder;
-import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.FrameLayout;
-import android.widget.Toast;
-import android.app.AlertDialog;
-import android.content.SharedPreferences;
-import android.graphics.Path;
 import android.os.Handler;
 import android.os.Looper;
-
+import android.os.SystemClock;
+import android.provider.MediaStore;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.SurfaceHolder;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Chronometer;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
 
 import com.herohan.uvcapp.CameraHelper;
 import com.herohan.uvcapp.ICameraHelper;
+import com.herohan.uvcapp.ImageCapture;
 import com.herohan.uvcapp.VideoCapture;
 import com.serenegiant.usb.Size;
 import com.serenegiant.widget.AspectRatioSurfaceView;
@@ -39,50 +42,93 @@ import com.serenegiant.widget.AspectRatioSurfaceView;
 import java.io.File;
 
 public class MainActivity extends Activity {
+    private static final int LILAC = 0xFFCDB4F6, LAVENDER = 0xFFE9DDFF, PINK = 0xFFF2B8E0,
+            VOID = 0xFF15111F, PANEL = 0xF21C1629, GLASS = 0x99100C18, RED = 0xFFFF4D6D;
+    private static final int PHOTO = 0, VIDEO = 1, GEAR = 2;
+
     private AspectRatioSurfaceView view;
-    private Button record;
-    private TextView noSignal, countdown;
-    private View lines, tint, ornaments, grid;
+    private TextView noSignal, countdown, message;
+    private View lines, tint, ornaments, grid, flash, redFrame, sheet;
+    private LinearLayout recPill, rows;
+    private Chronometer clock;
+    private Control record;
     private SharedPreferences prefs;
+    private MediaActionSound sound;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private static final int LILAC = 0xFFCDB4F6, LAVENDER = 0xFFE9DDFF, PINK = 0xFFF2B8E0, VOID = 0xFF15111F;
+    private final Runnable hideMessage = () -> message.animate().alpha(0).setDuration(300);
     private ICameraHelper helper;
     private boolean surfaceReady, cameraOpen, surfaceAdded, recording;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        prefs = getSharedPreferences("ui", MODE_PRIVATE);
+        sound = new MediaActionSound();
+
         FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(VOID);
         view = new AspectRatioSurfaceView(this);
         root.addView(view, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-        root.setBackgroundColor(VOID);
-        noSignal = label("N O   S I G N A L\n// подключите карту захвата", 22, LILAC);
+        noSignal = label("N O   S I G N A L\n// подключите карту захвата", 20, LILAC);
         noSignal.setGravity(Gravity.CENTER);
         root.addView(noSignal, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        prefs = getSharedPreferences("ui", MODE_PRIVATE);
         tint = new View(this);
         lines = new Scanlines();
         grid = new Grid();
         ornaments = new Ornaments();
-        for (View layer : new View[]{tint, lines, grid, ornaments})
+        redFrame = new View(this);
+        redFrame.setBackground(shape(0, RED, 0, 3));
+        redFrame.setVisibility(View.GONE);
+        for (View layer : new View[]{tint, lines, grid, ornaments, redFrame})
             root.addView(layer, new FrameLayout.LayoutParams(-1, -1));
-        countdown = label("", 64, LAVENDER);
-        root.addView(countdown, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        LinearLayout bar = new LinearLayout(this);
-        Button photo = button("◉", LAVENDER);
-        photo.setOnClickListener(v -> startPhoto());
-        record = button("●", LILAC);
+
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setGravity(Gravity.CENTER);
+        column.setBackgroundColor(GLASS);
+        Control settings = new Control(GEAR);
+        settings.setOnClickListener(v -> showSettings(true));
+        record = new Control(VIDEO);
         record.setOnClickListener(v -> toggle());
-        Button settings = button("⚙", LILAC);
-        settings.setOnClickListener(v -> settings());
-        for (Button item : new Button[]{photo, record, settings}) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(44), dp(44));
-            lp.setMargins(dp(8), 0, dp(8), 0);
-            bar.addView(item, lp);
-        }
-        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        barLp.bottomMargin = dp(14);
-        root.addView(bar, barLp);
+        Control photo = new Control(PHOTO);
+        photo.setOnClickListener(v -> startPhoto());
+        addControl(column, settings, 56);
+        addControl(column, record, 76);
+        addControl(column, photo, 76);
+        root.addView(column, new FrameLayout.LayoutParams(dp(108), -1, Gravity.END));
+
+        recPill = new LinearLayout(this);
+        recPill.setGravity(Gravity.CENTER_VERTICAL);
+        recPill.setPadding(dp(14), dp(6), dp(14), dp(6));
+        recPill.setBackground(shape(GLASS, RED, 20, 1));
+        TextView dot = label("● REC  ", 14, RED);
+        clock = new Chronometer(this);
+        clock.setTextColor(0xFFFFFFFF);
+        clock.setTextSize(16);
+        clock.setTypeface(Typeface.MONOSPACE);
+        clock.setOnChronometerTickListener(c ->
+                dot.setAlpha(dot.getAlpha() > 0.5f ? 0.2f : 1f));
+        recPill.addView(dot);
+        recPill.addView(clock);
+        recPill.setVisibility(View.GONE);
+        root.addView(recPill, top(16));
+
+        message = label("", 14, LAVENDER);
+        message.setPadding(dp(18), dp(8), dp(18), dp(8));
+        message.setBackground(shape(PANEL, LILAC, 20, 1));
+        message.setAlpha(0);
+        root.addView(message, top(62));
+
+        countdown = label("", 80, LAVENDER);
+        root.addView(countdown, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        flash = new View(this);
+        flash.setBackgroundColor(0xFFFFFFFF);
+        flash.setAlpha(0);
+        root.addView(flash, new FrameLayout.LayoutParams(-1, -1));
+
+        sheet = buildSheet();
+        root.addView(sheet, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
         applySettings();
 
@@ -107,49 +153,176 @@ public class MainActivity extends Activity {
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
+    private FrameLayout.LayoutParams top(int margin) {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = dp(margin);
+        return lp;
+    }
+
     private TextView label(String text, int size, int color) {
         TextView t = new TextView(this);
         t.setText(text);
         t.setTextSize(size);
         t.setTextColor(color);
         t.setTypeface(Typeface.MONOSPACE);
-        t.setShadowLayer(1, 3, 0, 0x99F2B8E0);
         return t;
     }
 
-    private Button button(String text, int color) {
-        Button btn = new Button(this);
-        btn.setText(text);
-        btn.setTextColor(VOID);
-        btn.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        btn.setStateListAnimator(null);
-        btn.setPadding(0, 0, 0, 0);
-        btn.setMinWidth(0);
-        btn.setMinimumWidth(0);
-        btn.setTextSize(18);
-        paint(btn, color);
-        return btn;
-    }
-
-    private void paint(Button btn, int color) {
+    private GradientDrawable shape(int fill, int stroke, int radius, int width) {
         GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(dp(22));
-        g.setStroke(dp(1), LAVENDER);
-        btn.setBackground(g);
+        g.setColor(fill);
+        g.setStroke(dp(width), stroke);
+        g.setCornerRadius(dp(radius));
+        return g;
     }
 
-    private class Scanlines extends View {
-        private final Paint line = new Paint();
-        Scanlines() { super(MainActivity.this); line.setColor(0x14CDB4F6); }
+    private void addControl(LinearLayout column, View v, int size) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(size), dp(size));
+        lp.setMargins(0, dp(10), 0, dp(10));
+        column.addView(v, lp);
+    }
+
+    private void say(String text) {
+        handler.removeCallbacks(hideMessage);
+        message.setText(text);
+        message.animate().alpha(1).setDuration(150);
+        handler.postDelayed(hideMessage, 2200);
+    }
+
+    private void click(int which) {
+        if (prefs.getBoolean("sound", true)) sound.play(which);
+    }
+
+    /** Кнопка камеры: рисуется сама, сжимается и вибрирует при нажатии */
+    private class Control extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int kind;
+        boolean active;
+        Control(int kind) {
+            super(MainActivity.this);
+            this.kind = kind;
+            setClickable(true);
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                animate().scaleX(0.85f).scaleY(0.85f).setDuration(70);
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                animate().scaleX(1f).scaleY(1f).setDuration(120);
+            }
+            return super.onTouchEvent(e);
+        }
         @Override protected void onDraw(Canvas c) {
-            for (int y = 0; y < getHeight(); y += dp(4)) c.drawRect(0, y, getWidth(), y + dp(1), line);
+            float m = getWidth() / 2f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(3));
+            paint.setColor(kind == GEAR ? LILAC : 0xFFFFFFFF);
+            c.drawCircle(m, m, m - dp(2), paint);
+            if (kind == GEAR) {
+                for (int i = 0; i < 3; i++) {
+                    float y = m + (i - 1) * dp(9), knob = m + (i == 1 ? dp(7) : -dp(5));
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(dp(2));
+                    c.drawLine(m - dp(13), y, m + dp(13), y, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                    c.drawCircle(knob, y, dp(3), paint);
+                }
+                return;
+            }
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(kind == VIDEO ? RED : LAVENDER);
+            if (active) {
+                float r = m * 0.38f;
+                c.drawRoundRect(m - r, m - r, m + r, m + r, dp(6), dp(6), paint);
+            } else {
+                c.drawCircle(m, m, m - dp(9), paint);
+            }
         }
     }
 
-    private static final String[] COLORS = {"белый", "лиловый", "розовый"};
-    private static final String[] TINTS = {"нет", "фиолет", "розовый", "циан"};
-    private static final int[] TIMERS = {0, 3, 10};
+    private View buildSheet() {
+        FrameLayout shade = new FrameLayout(this);
+        shade.setBackgroundColor(0x66000000);
+        shade.setOnClickListener(v -> showSettings(false));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(PANEL);
+        scroll.setClickable(true);
+        rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        rows.setPadding(dp(20), dp(16), dp(20), dp(16));
+        scroll.addView(rows);
+        shade.addView(scroll, new FrameLayout.LayoutParams(dp(330), -1, Gravity.END));
+        shade.setVisibility(View.GONE);
+        return shade;
+    }
+
+    private void showSettings(boolean show) {
+        if (show) fillSettings();
+        sheet.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    private void fillSettings() {
+        rows.removeAllViews();
+        TextView close = label("НАСТРОЙКИ                ✕", 17, LAVENDER);
+        close.setPadding(0, dp(4), 0, dp(8));
+        close.setOnClickListener(v -> showSettings(false));
+        rows.addView(close);
+        header("КАДР");
+        toggleRow("Сетка", "grid", false);
+        toggleRow("Зеркало", "mirror", false);
+        chips("Таймер фото", "timer", "нет", "3 с", "10 с");
+        header("СТИЛЬ");
+        toggleRow("Узоры по бокам", "orn", true);
+        chips("Цвет узоров", "color", "белый", "лиловый", "розовый");
+        toggleRow("Сканлайны", "lines", true);
+        chips("Фильтр экрана", "tint", "нет", "фиол", "роз", "циан");
+        header("ОТКЛИК");
+        toggleRow("Звуки", "sound", true);
+        toggleRow("Вспышка на экране", "flash", true);
+    }
+
+    private void header(String text) {
+        TextView t = label(text, 11, PINK);
+        t.setPadding(0, dp(14), 0, dp(4));
+        rows.addView(t);
+    }
+
+    private void toggleRow(String text, String key, boolean def) {
+        Switch sw = new Switch(this);
+        sw.setText(text);
+        sw.setTextColor(LAVENDER);
+        sw.setTextSize(15);
+        sw.setMinHeight(dp(44));
+        sw.setChecked(prefs.getBoolean(key, def));
+        sw.setOnCheckedChangeListener((button, on) -> {
+            prefs.edit().putBoolean(key, on).apply();
+            applySettings();
+        });
+        rows.addView(sw, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void chips(String text, String key, String... values) {
+        TextView title = label(text, 14, LAVENDER);
+        title.setPadding(0, dp(8), 0, dp(6));
+        rows.addView(title);
+        LinearLayout line = new LinearLayout(this);
+        for (int i = 0; i < values.length; i++) {
+            final int index = i;
+            boolean on = prefs.getInt(key, 0) == i;
+            TextView chip = label(values[i], 13, on ? VOID : LAVENDER);
+            chip.setGravity(Gravity.CENTER);
+            chip.setBackground(shape(on ? LILAC : 0, LILAC, 18, 1));
+            chip.setOnClickListener(v -> {
+                prefs.edit().putInt(key, index).apply();
+                applySettings();
+                fillSettings();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1);
+            lp.setMargins(dp(2), 0, dp(2), 0);
+            line.addView(chip, lp);
+        }
+        rows.addView(line);
+    }
 
     private void applySettings() {
         lines.setVisibility(prefs.getBoolean("lines", true) ? View.VISIBLE : View.GONE);
@@ -160,48 +333,25 @@ public class MainActivity extends Activity {
         view.setScaleX(prefs.getBoolean("mirror", false) ? -1 : 1);
     }
 
-    private String onOff(String key, boolean def) { return prefs.getBoolean(key, def) ? "вкл" : "выкл"; }
-
-    private void flip(String key, boolean def) { prefs.edit().putBoolean(key, !prefs.getBoolean(key, def)).apply(); }
-
-    private void next(String key, int count) { prefs.edit().putInt(key, (prefs.getInt(key, 0) + 1) % count).apply(); }
-
-    private void settings() {
-        String[] items = {
-                "Узоры по бокам: " + onOff("orn", true),
-                "Цвет узоров: " + COLORS[prefs.getInt("color", 0)],
-                "Сканлайны: " + onOff("lines", true),
-                "Фильтр на экране: " + TINTS[prefs.getInt("tint", 0)],
-                "Сетка: " + onOff("grid", false),
-                "Зеркало: " + onOff("mirror", false),
-                "Таймер фото: " + TIMERS[prefs.getInt("timer", 0)] + " с"
-        };
-        new AlertDialog.Builder(this).setTitle("настройки").setItems(items, (d, i) -> {
-            if (i == 0) flip("orn", true);
-            if (i == 1) next("color", COLORS.length);
-            if (i == 2) flip("lines", true);
-            if (i == 3) next("tint", TINTS.length);
-            if (i == 4) flip("grid", false);
-            if (i == 5) flip("mirror", false);
-            if (i == 6) next("timer", TIMERS.length);
-            applySettings();
-            settings();
-        }).setNegativeButton("Закрыть", null).show();
-    }
-
     private void startPhoto() {
+        if (helper == null || !cameraOpen) { say("Подключите карту захвата"); return; }
         handler.removeCallbacksAndMessages(null);
-        count(TIMERS[prefs.getInt("timer", 0)]);
+        message.setAlpha(0);
+        count(new int[]{0, 3, 10}[prefs.getInt("timer", 0)]);
     }
 
     private void count(int left) {
         if (left == 0) { countdown.setText(""); takePhoto(); return; }
         countdown.setText(String.valueOf(left));
+        countdown.setScaleX(1.6f);
+        countdown.setScaleY(1.6f);
+        countdown.animate().scaleX(1).scaleY(1).setDuration(300);
+        click(MediaActionSound.FOCUS_COMPLETE);
         handler.postDelayed(() -> count(left - 1), 1000);
     }
 
     private void takePhoto() {
-        if (helper == null || !cameraOpen) { toast("Подключите карту захвата"); return; }
+        if (helper == null || !cameraOpen) return;
         String name = "photo_" + System.currentTimeMillis() + ".jpg";
         ImageCapture.OutputFileOptions options;
         if (Build.VERSION.SDK_INT >= 29) {
@@ -216,14 +366,145 @@ public class MainActivity extends Activity {
             dir.mkdirs();
             options = new ImageCapture.OutputFileOptions.Builder(new File(dir, name)).build();
         }
+        click(MediaActionSound.SHUTTER_CLICK);
+        if (prefs.getBoolean("flash", true)) {
+            flash.setAlpha(0.9f);
+            flash.animate().alpha(0).setDuration(350);
+        }
         helper.takePicture(options, new ImageCapture.OnImageCaptureCallback() {
             @Override public void onImageSaved(ImageCapture.OutputFileResults r) {
-                runOnUiThread(() -> toast("Фото сохранено в галерею"));
+                runOnUiThread(() -> say("✓ Фото в галерее"));
             }
             @Override public void onError(int code, String msg, Throwable t) {
-                runOnUiThread(() -> toast("Ошибка фото: " + msg));
+                runOnUiThread(() -> say("Ошибка фото: " + msg));
             }
         });
+    }
+
+    private void open() {
+        if (helper != null) return;
+        helper = new CameraHelper();
+        helper.setStateCallback(new ICameraHelper.StateCallback() {
+            @Override public void onAttach(UsbDevice d) { if (helper != null) helper.selectDevice(d); }
+            @Override public void onDeviceOpen(UsbDevice d, boolean first) { helper.openCamera(); }
+            @Override public void onCameraOpen(UsbDevice d) {
+                helper.startPreview();
+                Size s = helper.getPreviewSize();
+                if (s != null) view.setAspectRatio(s.width, s.height);
+                cameraOpen = true;
+                noSignal.setVisibility(View.GONE);
+                attach();
+            }
+            @Override public void onCameraClose(UsbDevice d) {
+                detach();
+                cameraOpen = false;
+                noSignal.setVisibility(View.VISIBLE);
+            }
+            @Override public void onDeviceClose(UsbDevice d) { }
+            @Override public void onDetach(UsbDevice d) { }
+            @Override public void onCancel(UsbDevice d) { say("Нет доступа к USB"); }
+        });
+    }
+
+    private void attach() {
+        if (helper != null && surfaceReady && cameraOpen && !surfaceAdded) {
+            helper.addSurface(view.getHolder().getSurface(), false);
+            surfaceAdded = true;
+        }
+    }
+
+    private void detach() {
+        if (helper != null && surfaceAdded) helper.removeSurface(view.getHolder().getSurface());
+        surfaceAdded = false;
+    }
+
+    private void toggle() {
+        if (helper == null || !cameraOpen) { say("Подключите карту захвата"); return; }
+        if (recording) { helper.stopRecording(); return; }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            say("Дайте разрешение на микрофон");
+            return;
+        }
+        String name = "capture_" + System.currentTimeMillis() + ".mp4";
+        VideoCapture.OutputFileOptions options;
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/Capture");
+            options = new VideoCapture.OutputFileOptions.Builder(getContentResolver(),
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI, v).build();
+        } else {
+            File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES);
+            dir.mkdirs();
+            options = new VideoCapture.OutputFileOptions.Builder(new File(dir, name)).build();
+        }
+        recording = true;
+        click(MediaActionSound.START_VIDEO_RECORDING);
+        showRecording(true);
+        helper.startRecording(options, new VideoCapture.OnVideoCaptureCallback() {
+            @Override public void onStart() { }
+            @Override public void onVideoSaved(VideoCapture.OutputFileResults r) {
+                done("✓ Видео в галерее");
+            }
+            @Override public void onError(int code, String msg, Throwable t) {
+                done("Ошибка записи: " + msg);
+            }
+        });
+    }
+
+    private void showRecording(boolean on) {
+        record.active = on;
+        record.invalidate();
+        recPill.setVisibility(on ? View.VISIBLE : View.GONE);
+        redFrame.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on) {
+            clock.setBase(SystemClock.elapsedRealtime());
+            clock.start();
+        } else {
+            clock.stop();
+        }
+    }
+
+    private void done(String text) {
+        runOnUiThread(() -> {
+            recording = false;
+            click(MediaActionSound.STOP_VIDEO_RECORDING);
+            showRecording(false);
+            say(text);
+        });
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        handler.removeCallbacksAndMessages(null);
+        countdown.setText("");
+        message.setAlpha(0);
+        if (helper != null) {
+            if (recording) helper.stopRecording();
+            detach();
+            helper.release();
+            helper = null;
+            cameraOpen = false;
+        }
+    }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        sound.release();
+    }
+
+    @Override public void onBackPressed() {
+        if (sheet.getVisibility() == View.VISIBLE) showSettings(false);
+        else super.onBackPressed();
+    }
+
+    private class Scanlines extends View {
+        private final Paint line = new Paint();
+        Scanlines() { super(MainActivity.this); line.setColor(0x14CDB4F6); }
+        @Override protected void onDraw(Canvas c) {
+            for (int y = 0; y < getHeight(); y += dp(4)) c.drawRect(0, y, getWidth(), y + dp(1), line);
+        }
     }
 
     private class Grid extends View {
@@ -250,7 +531,10 @@ public class MainActivity extends Activity {
             float k = getHeight() / 400f;
             for (int side = 0; side < 2; side++) {
                 c.save();
-                if (side == 1) c.scale(-1, 1, getWidth() / 2f, 0);
+                if (side == 1) {
+                    c.translate(-dp(108), 0);
+                    c.scale(-1, 1, getWidth() / 2f, 0);
+                }
                 c.scale(k, k);
                 for (float[] q : CURVES) {
                     pen.setStrokeWidth(q[8]);
@@ -300,95 +584,4 @@ public class MainActivity extends Activity {
 {50f,200f,54f,190f,62f,194f,58f,200f,1f},
 {50f,200f,54f,210f,62f,206f,58f,200f,1f}
     };
-
-    private void open() {
-        if (helper != null) return;
-        helper = new CameraHelper();
-        helper.setStateCallback(new ICameraHelper.StateCallback() {
-            @Override public void onAttach(UsbDevice d) { if (helper != null) helper.selectDevice(d); }
-            @Override public void onDeviceOpen(UsbDevice d, boolean first) { helper.openCamera(); }
-            @Override public void onCameraOpen(UsbDevice d) {
-                helper.startPreview();
-                Size s = helper.getPreviewSize();
-                if (s != null) view.setAspectRatio(s.width, s.height);
-                cameraOpen = true;
-                noSignal.setVisibility(View.GONE);
-                attach();
-            }
-            @Override public void onCameraClose(UsbDevice d) {
-                detach();
-                cameraOpen = false;
-                noSignal.setVisibility(View.VISIBLE);
-            }
-            @Override public void onDeviceClose(UsbDevice d) { }
-            @Override public void onDetach(UsbDevice d) { }
-            @Override public void onCancel(UsbDevice d) { toast("Нет доступа к USB"); }
-        });
-    }
-
-    private void attach() {
-        if (helper != null && surfaceReady && cameraOpen && !surfaceAdded) {
-            helper.addSurface(view.getHolder().getSurface(), false);
-            surfaceAdded = true;
-        }
-    }
-
-    private void detach() {
-        if (helper != null && surfaceAdded) helper.removeSurface(view.getHolder().getSurface());
-        surfaceAdded = false;
-    }
-
-    private void toggle() {
-        if (helper == null || !cameraOpen) { toast("Подключите карту захвата"); return; }
-        if (recording) { helper.stopRecording(); return; }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            toast("Дайте разрешение на микрофон");
-            return;
-        }
-        String name = "capture_" + System.currentTimeMillis() + ".mp4";
-        VideoCapture.OutputFileOptions options;
-        if (Build.VERSION.SDK_INT >= 29) {
-            ContentValues v = new ContentValues();
-            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-            v.put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4");
-            v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/Capture");
-            options = new VideoCapture.OutputFileOptions.Builder(getContentResolver(),
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI, v).build();
-        } else {
-            File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES);
-            dir.mkdirs();
-            options = new VideoCapture.OutputFileOptions.Builder(new File(dir, name)).build();
-        }
-        recording = true;
-        record.setText("■");
-        paint(record, PINK);
-        helper.startRecording(options, new VideoCapture.OnVideoCaptureCallback() {
-            @Override public void onStart() { }
-            @Override public void onVideoSaved(VideoCapture.OutputFileResults r) {
-                done("Видео сохранено в галерею");
-            }
-            @Override public void onError(int code, String msg, Throwable t) {
-                done("Ошибка записи: " + msg);
-            }
-        });
-    }
-
-    private void done(String message) {
-        runOnUiThread(() -> { recording = false; record.setText("●"); paint(record, LILAC); toast(message); });
-    }
-
-    @Override protected void onStop() {
-        super.onStop();
-        handler.removeCallbacksAndMessages(null);
-        countdown.setText("");
-        if (helper != null) {
-            if (recording) helper.stopRecording();
-            detach();
-            helper.release();
-            helper = null;
-            cameraOpen = false;
-        }
-    }
-
-    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 }
