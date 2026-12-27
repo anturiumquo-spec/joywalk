@@ -148,7 +148,7 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int c, String[] p, int[] r) {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) open();
-        else toast("Нужно разрешение на камеру");
+        else say("Нужно разрешение на камеру");
     }
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
