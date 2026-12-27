@@ -16,8 +16,6 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
 import com.herohan.uvcapp.CameraHelper;
 import com.herohan.uvcapp.ICameraHelper;
@@ -46,9 +44,9 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         view.getHolder().addCallback(new SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(@NonNull SurfaceHolder h) { surfaceReady = true; attach(); }
-            @Override public void surfaceChanged(@NonNull SurfaceHolder h, int f, int w, int ht) { }
-            @Override public void surfaceDestroyed(@NonNull SurfaceHolder h) { detach(); surfaceReady = false; }
+            @Override public void surfaceCreated(SurfaceHolder h) { surfaceReady = true; attach(); }
+            @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int ht) { }
+            @Override public void surfaceDestroyed(SurfaceHolder h) { detach(); surfaceReady = false; }
         });
         requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1);
@@ -121,10 +119,10 @@ public class MainActivity extends Activity {
         record.setText("■ Стоп");
         helper.startRecording(options, new VideoCapture.OnVideoCaptureCallback() {
             @Override public void onStart() { }
-            @Override public void onVideoSaved(@NonNull VideoCapture.OutputFileResults r) {
+            @Override public void onVideoSaved(VideoCapture.OutputFileResults r) {
                 done("Видео сохранено в галерею");
             }
-            @Override public void onError(int code, @NonNull String msg, @Nullable Throwable t) {
+            @Override public void onError(int code, String msg, Throwable t) {
                 done("Ошибка записи: " + msg);
             }
         });
